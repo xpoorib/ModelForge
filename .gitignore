@@ -1,0 +1,58 @@
+# Dependencies
+node_modules/
+__pycache__/
+*.py[cod]
+*.egg-info/
+.eggs/
+build/
+dist/
+.venv/
+venv/
+env/
+
+# Environment
+.env
+.env.local
+.env.*.local
+!.env.example
+
+# Logs
+logs/
+*.log
+npm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+
+# Database / storage
+*.sqlite
+*.sqlite3
+data/
+*.db
+coverage/
+
+# Test / tooling
+.nyc_output/
+.pytest_cache/
+.ruff_cache/
+.mypy_cache/
+.turbo/
+.next/
+.parcel-cache/
+*.tsbuildinfo
+
+# Editor / OS
+.vscode/
+.idea/
+.DS_Store
+*.swp
+
+# ML artifacts (generated, kept out of git)
+apps/ml/artifacts/
+apps/ml/models/
+apps/ml/data/
+var/uploads/
+var/artifacts/
+
+# OS/arch
+*.so
+.DS_Store

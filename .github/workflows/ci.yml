@@ -1,0 +1,73 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+jobs:
+  # ---------------------------------------------------------------------------
+  # Backend (NestJS) — type-check, lint, test, build
+  # ---------------------------------------------------------------------------
+  api:
+    name: Backend (API)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: npm
+      - run: npm ci
+      - run: npm run build --workspace=@modelforge/shared
+      - run: npm run build --workspace=@modelforge/api
+      - run: npm run lint --workspace=@modelforge/api
+      - run: npm run test --workspace=@modelforge/api
+
+  # ---------------------------------------------------------------------------
+  # Frontend (Next.js) — type-check, lint, build
+  # ---------------------------------------------------------------------------
+  web:
+    name: Frontend (Web)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: npm
+      - run: npm ci
+      - run: npm run build --workspace=@modelforge/shared
+      - run: npm run build --workspace=@modelforge/web
+      - run: npm run lint --workspace=@modelforge/web
+
+  # ---------------------------------------------------------------------------
+  # ML service (Python) — lint, test
+  # ---------------------------------------------------------------------------
+  ml:
+    name: ML Service
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: 3.11
+      - run: pip install -r apps/ml/requirements.txt
+      - run: python -c "import app.main"
+        working-directory: apps/ml
+
+  # ---------------------------------------------------------------------------
+  # Docker build verification
+  # ---------------------------------------------------------------------------
+  docker:
+    name: Docker images
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build API image
+        run: docker build -t modelforge/api ./apps/api
+      - name: Build ML image
+        run: docker build -t modelforge/ml ./apps/ml
+      - name: Build Web image
+        run: docker build -t modelforge/web ./apps/web

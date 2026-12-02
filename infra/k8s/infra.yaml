@@ -1,0 +1,152 @@
+# Infrastructure: PostgreSQL, Redis, MinIO (object storage)
+apiVersion: v1
+kind: Secret
+metadata:
+  name: modelforge-secrets
+  namespace: modelforge
+type: Opaque
+stringData:
+  JWT_ACCESS_SECRET: "change-me-access-secret"
+  JWT_REFRESH_SECRET: "change-me-refresh-secret"
+  SECRETS_ENCRYPTION_KEY: "change-me-32-byte-hex-key-000000000000000000000000000000"
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: modelforge-config
+  namespace: modelforge
+data:
+  NODE_ENV: "production"
+  LOG_LEVEL: "info"
+  CORS_ORIGINS: "https://modelforge.example.com"
+---
+# PostgreSQL
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: postgres
+  namespace: modelforge
+spec:
+  replicas: 1
+  selector:
+    matchLabels: { app: postgres }
+  template:
+    metadata:
+      labels: { app: postgres }
+    spec:
+      containers:
+        - name: postgres
+          image: postgres:16-alpine
+          env:
+            - name: POSTGRES_USER
+              value: modelforge
+            - name: POSTGRES_PASSWORD
+              value: modelforge
+            - name: POSTGRES_DB
+              value: modelforge
+          ports:
+            - containerPort: 5432
+          volumeMounts:
+            - name: data
+              mountPath: /var/lib/postgresql/data
+          readinessProbe:
+            periodSeconds: 10
+            exec: { command: ["pg_isready", "-U", "modelforge"] }
+      volumes:
+        - name: data
+          emptyDir: {}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: postgres
+  namespace: modelforge
+spec:
+  selector: { app: postgres }
+  ports:
+    - port: 5432
+      targetPort: 5432
+---
+# Redis
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: redis
+  namespace: modelforge
+spec:
+  replicas: 1
+  selector:
+    matchLabels: { app: redis }
+  template:
+    metadata:
+      labels: { app: redis }
+    spec:
+      containers:
+        - name: redis
+          image: redis:7-alpine
+          command: ["redis-server", "--appendonly", "yes"]
+          ports:
+            - containerPort: 6379
+          volumeMounts:
+            - name: data
+              mountPath: /data
+      volumes:
+        - name: data
+          emptyDir: {}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: redis
+  namespace: modelforge
+spec:
+  selector: { app: redis }
+  ports:
+    - port: 6379
+      targetPort: 6379
+---
+# MinIO (S3-compatible object storage)
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: minio
+  namespace: modelforge
+spec:
+  replicas: 1
+  selector:
+    matchLabels: { app: minio }
+  template:
+    metadata:
+      labels: { app: minio }
+    spec:
+      containers:
+        - name: minio
+          image: minio/minio:latest
+          command: ["server", "/data", "--console-address", ":9001"]
+          env:
+            - name: MINIO_ROOT_USER
+              value: minioadmin
+            - name: MINIO_ROOT_PASSWORD
+              value: minioadmin
+          ports:
+            - containerPort: 9000
+            - containerPort: 9001
+          volumeMounts:
+            - name: data
+              mountPath: /data
+      volumes:
+        - name: data
+          emptyDir: {}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: minio
+  namespace: modelforge
+spec:
+  selector: { app: minio }
+  ports:
+    - port: 9000
+      targetPort: 9000
+    - port: 9001
+      targetPort: 9001

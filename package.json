@@ -1,0 +1,26 @@
+{
+  "name": "modelforge",
+  "version": "1.0.0",
+  "private": true,
+  "description": "ModelForge — build, train, evaluate, and deploy custom ML models from natural language.",
+  "workspaces": [
+    "apps/api",
+    "apps/web",
+    "packages/shared"
+  ],
+  "scripts": {
+    "build": "npm run build --workspaces --if-present",
+    "dev": "npm run dev:api & npm run dev:ml & npm run dev:web",
+    "dev:api": "npm run start:dev -w @modelforge/api",
+    "dev:web": "npm run dev -w @modelforge/web",
+    "dev:ml": "cd apps/ml && python -m uvicorn app.main:app --reload --host 0.0.0.0 --port 8000",
+    "lint": "npm run lint --workspaces --if-present",
+    "test": "npm run test --workspaces --if-present",
+    "db:migrate": "npm run db:migrate -w @modelforge/api",
+    "db:seed": "npm run db:seed -w @modelforge/api"
+  },
+  "engines": {
+    "node": ">=20"
+  },
+  "license": "MIT"
+}

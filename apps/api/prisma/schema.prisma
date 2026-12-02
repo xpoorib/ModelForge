@@ -1,0 +1,362 @@
+// ModelForge — Prisma schema
+// Database: PostgreSQL. All timestamps are UTC ISO strings.
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+// ---------------------------------------------------------------------------
+// Users & auth
+// ---------------------------------------------------------------------------
+model User {
+  id                 String     @id @default(uuid())
+  email              String     @unique
+  passwordHash       String
+  displayName        String
+  avatarUrl          String?
+  isEmailVerified    Boolean    @default(false)
+  status             String     @default("ACTIVE") // ACTIVE | DISABLED | PENDING
+  lastLoginAt        DateTime?
+  createdAt          DateTime   @default(now())
+  updatedAt          DateTime   @updatedAt
+
+  memberships        WorkspaceMember[]
+  organizations      Organization[] @relation("OrgCreator")
+  sessions           Session[]
+  buildRequests      BuildRequest[]  @relation("RequestCreator")
+  modelVersions      ModelVersion[]  @relation("ModelCreator")
+  auditLogs          AuditLog[]
+  passwordResets     PasswordReset[]
+
+  @@map("users")
+}
+
+model Session {
+  id           String   @id @default(uuid())
+  userId       String
+  refreshTokenHash String
+  user         User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  ipAddress    String?
+  userAgent    String?
+  expiresAt    DateTime
+  revoked      Boolean  @default(false)
+  createdAt    DateTime @default(now())
+
+  @@index([userId])
+  @@index([refreshTokenHash])
+  @@map("sessions")
+}
+
+model PasswordReset {
+  id           String   @id @default(uuid())
+  userId       String
+  user         User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  tokenHash    String   @unique
+  expiresAt    DateTime
+  used         Boolean  @default(false)
+  createdAt    DateTime @default(now())
+
+  @@index([userId])
+  @@map("password_resets")
+}
+
+// ---------------------------------------------------------------------------
+// Organizations & workspaces (RBAC)
+// ---------------------------------------------------------------------------
+model Organization {
+  id        String   @id @default(uuid())
+  name      String
+  slug      String   @unique
+  creatorId String
+  creator   User     @relation("OrgCreator", fields: [creatorId], references: [id])
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  workspaces Workspace[]
+
+  @@map("organizations")
+}
+
+model Workspace {
+  id            String   @id @default(uuid())
+  organizationId String
+  organization  Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  name          String
+  slug          String
+  description   String   @default("")
+  createdAt     DateTime @default(now())
+  updatedAt     DateTime @updatedAt
+
+  members        WorkspaceMember[]
+  providerConnections ProviderConnection[]
+  datasets       Dataset[]
+  buildRequests  BuildRequest[]
+  modelVersions  ModelVersion[]
+  deployments    Deployment[]
+  auditLogs      AuditLog[]
+
+  @@unique([organizationId, slug])
+  @@map("workspaces")
+}
+
+model WorkspaceMember {
+  id           String   @id @default(uuid())
+  workspaceId  String
+  workspace    Workspace @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  userId       String
+  user         User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  role         String   // OWNER | ADMIN | DATA_SCIENTIST | DEVELOPER | VIEWER
+  email        String
+  displayName  String
+  createdAt    DateTime @default(now())
+  updatedAt    DateTime @updatedAt
+
+  @@unique([workspaceId, userId])
+  @@index([userId])
+  @@map("workspace_members")
+}
+
+// ---------------------------------------------------------------------------
+// AI provider connections & encrypted secrets
+// ---------------------------------------------------------------------------
+model ProviderConnection {
+  id              String   @id @default(uuid())
+  workspaceId     String
+  workspace      Workspace @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  provider        String   // openai | anthropic | gemini | azure_openai | huggingface | custom_openai
+  name            String
+  // Encrypted blob (AES-256-GCM). Never returned to clients in raw form.
+  apiKeyEncrypted String
+  // AES-256-GCM IV (base64)
+  iv               String
+  // AES-256-GCM auth tag (base64)
+  authTag          String
+  // Masked preview, e.g. "sk-...abcd"
+  keyMasked        String
+  // Optional base URL for custom OpenAI-compatible endpoints / Azure
+  baseUrl          String?
+  // Default model to use when planning
+  defaultModel     String?
+  isActive         Boolean  @default(true)
+  usageLimit       Int?
+  usageThisMonth   Int      @default(0)
+  lastHealthCheckAt DateTime?
+  lastHealthStatus String?  // HEALTHY | DEGRADED | UNHEALTHY | UNKNOWN
+  createdAt        DateTime @default(now())
+  updatedAt        DateTime @updatedAt
+
+  @@index([workspaceId])
+  @@map("provider_connections")
+}
+
+// ---------------------------------------------------------------------------
+// Datasets
+// ---------------------------------------------------------------------------
+model Dataset {
+  id          String   @id @default(uuid())
+  workspaceId String
+  workspace   Workspace @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  name        String
+  description String   @default("")
+  source      String   // CSV | EXCEL | JSON | PARQUET | SQL | GOOGLE_SHEETS | S3
+  storageKey  String   // object storage key
+  rowCount    Int      @default(0)
+  columnCount  Int      @default(0)
+  sizeBytes   BigInt   @default(0)
+  // JSON array of column descriptors
+  schemaJson  Json     @default("[]")
+  tags        String[] @default([])
+  version     Int      @default(1)
+  createdBy   String
+  createdByUser User   @relation(fields: [createdBy], references: [id])
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  buildRequests BuildRequest[]
+  modelVersions ModelVersion[]
+
+  @@index([workspaceId])
+  @@map("datasets")
+}
+
+// ---------------------------------------------------------------------------
+// Model-building requests & AI plans
+// ---------------------------------------------------------------------------
+model BuildRequest {
+  id          String   @id @default(uuid())
+  workspaceId String
+  workspace   Workspace @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  createdBy   String
+  createdByUser User   @relation("RequestCreator", fields: [createdBy], references: [id])
+  prompt      String
+  providerConnectionId String?
+  providerConnection ProviderConnection? @relation(fields: [providerConnectionId], references: [id], onDelete: SetNull)
+  datasetId   String?
+  dataset     Dataset?  @relation(fields: [datasetId], references: [id], onDelete: SetNull)
+  problemType String?  // CLASSIFICATION | REGRESSION | ...
+  targetVariable String?
+  constraints Json     @default("{}")
+  status      String   @default("PENDING")
+  planId      String?
+  errorMessage String?
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  trainingJobs TrainingJob[]
+
+  @@index([workspaceId])
+  @@index([status])
+  @@map("build_requests")
+}
+
+model ModelPlan {
+  id             String   @id @default(uuid())
+  requestId      String   @unique
+  request        BuildRequest @relation(fields: [requestId], references: [id], onDelete: Cascade)
+  workspaceId    String
+  prompt         String
+  problemType    String
+  targetVariable String?
+  featuresJson   Json     @default("[]")
+  preprocessingJson Json  @default("[]")
+  modelCandidatesJson Json @default("[]")
+  evaluationMetricsJson Json @default("[]")
+  deploymentJson Json     @default("{}")
+  estimatedTrainTimeSec Int @default(0)
+  rationale      String   @default("")
+  createdAt      DateTime @default(now())
+  updatedAt      DateTime @updatedAt
+
+  @@index([workspaceId])
+  @@map("model_plans")
+}
+
+// ---------------------------------------------------------------------------
+// Training jobs & model registry (versioning)
+// ---------------------------------------------------------------------------
+model TrainingJob {
+  id             String   @id @default(uuid())
+  requestId      String
+  request        BuildRequest @relation(fields: [requestId], references: [id], onDelete: Cascade)
+  workspaceId    String
+  datasetId      String
+  datasetVersion Int
+  status         String   @default("QUEUED") // QUEUED | RUNNING | SUCCEEDED | FAILED | CANCELLED
+  progress       Int      @default(0)
+  currentStage   String   @default("QUEUED")
+  logsJson       Json     @default("[]")
+  metricsJson    Json     @default("{}")
+  bestModelId    String?
+  startedAt      DateTime?
+  finishedAt     DateTime?
+  createdAt      DateTime @default(now())
+
+  @@index([requestId])
+  @@index([workspaceId])
+  @@map("training_jobs")
+}
+
+model ModelVersion {
+  id             String   @id @default(uuid())
+  modelId        String   @default(uuid()) // logical model grouping (same name across versions)
+  workspaceId    String
+  workspace      Workspace @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  name           String
+  version        Int
+  task           String   // CLASSIFICATION | REGRESSION | CLUSTERING | ...
+  modelClass     String
+  status         String   @default("DRAFT") // DRAFT | EVALUATED | APPROVED | DEPLOYED | ARCHIVED
+  metricsJson    Json     @default("{}")
+  featureImportanceJson Json @default("[]")
+  datasetId      String
+  dataset        Dataset  @relation(fields: [datasetId], references: [id])
+  datasetVersion Int
+  hyperparametersJson Json @default("{}")
+  artifactKey   String   // object storage key for the serialized model
+  code           String   @default("")
+  modelCardJson  Json     @default("{}")
+  isActive       Boolean  @default(false)
+  createdBy      String
+  createdByUser  User     @relation("ModelCreator", fields: [createdBy], references: [id])
+  createdAt      DateTime @default(now())
+  updatedAt      DateTime @updatedAt
+
+  deployments Deployment[]
+
+  @@unique([workspaceId, name, version])
+  @@index([workspaceId])
+  @@index([modelId])
+  @@map("model_versions")
+}
+
+// ---------------------------------------------------------------------------
+// Deployment & monitoring
+// ---------------------------------------------------------------------------
+model Deployment {
+  id              String   @id @default(uuid())
+  modelVersionId  String
+  modelVersion    ModelVersion @relation(fields: [modelVersionId], references: [id], onDelete: Cascade)
+  workspaceId     String
+  workspace       Workspace @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  environment     String   @default("STAGING") // STAGING | PRODUCTION
+  endpointPath    String
+  baseUrl         String
+  status          String   @default("PENDING") // PENDING | DEPLOYING | ACTIVE | ROLLED_BACK | FAILED | INACTIVE
+  authRequired    Boolean  @default(true)
+  rateLimitPerMinute Int   @default(60)
+  version         Int      @default(1)
+  isActive        Boolean  @default(false)
+  createdAt       DateTime @default(now())
+  updatedAt       DateTime @updatedAt
+
+  monitoringSnapshots MonitoringSnapshot[]
+
+  @@unique([modelVersionId, environment, version])
+  @@index([workspaceId])
+  @@index([status])
+  @@map("deployments")
+}
+
+model MonitoringSnapshot {
+  id               String   @id @default(uuid())
+  deploymentId     String
+  deployment       Deployment @relation(fields: [deploymentId], references: [id], onDelete: Cascade)
+  timestamp        DateTime @default(now())
+  predictionCount  Int      @default(0)
+  errorRate        Float    @default(0)
+  avgLatencyMs     Float    @default(0)
+  p95LatencyMs     Float    @default(0)
+  dataDriftScore   Float    @default(0)
+  predictionDriftScore Float @default(0)
+  accuracy         Float?
+
+  @@index([deploymentId])
+  @@map("monitoring_snapshots")
+}
+
+// ---------------------------------------------------------------------------
+// Audit log
+// ---------------------------------------------------------------------------
+model AuditLog {
+  id           String   @id @default(uuid())
+  workspaceId  String?
+  workspace    Workspace? @relation(fields: [workspaceId], references: [id], onDelete: SetNull)
+  actorUserId  String?
+  actorEmail   String?
+  action       String
+  resourceType String
+  resourceId   String?
+  metadataJson Json     @default("{}")
+  ipAddress    String?
+  createdAt    DateTime @default(now())
+
+  @@index([workspaceId])
+  @@index([actorUserId])
+  @@index([action])
+  @@map("audit_logs")
+}
