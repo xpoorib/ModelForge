@@ -1,0 +1,134 @@
+# Application services: API (NestJS), ML (FastAPI), Web (Next.js)
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: api
+  namespace: modelforge
+spec:
+  replicas: 2
+  selector:
+    matchLabels: { app: api }
+  template:
+    metadata:
+      labels: { app: api }
+    spec:
+      containers:
+        - name: api
+          image: modelforge/api:latest
+          ports:
+            - containerPort: 4000
+          envFrom:
+            - configMapRef: { name: modelforge-config }
+            - secretRef: { name: modelforge-secrets }
+          env:
+            - name: DATABASE_URL
+              value: "postgresql://modelforge:modelforge@postgres:5432/modelforge?schema=public"
+            - name: REDIS_URL
+              value: "redis://redis:6379"
+            - name: STORAGE_ENDPOINT
+              value: "http://minio:9000"
+            - name: ML_SERVICE_URL
+              value: "http://ml:8000"
+            - name: API_BASE_URL
+              value: "http://api:4000"
+          readinessProbe:
+            httpGet: { path: /health, port: 4000 }
+            periodSeconds: 10
+          resources:
+            requests: { cpu: 250m, memory: 256Mi }
+            limits: { cpu: "1", memory: 1Gi }
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: api
+  namespace: modelforge
+spec:
+  selector: { app: api }
+  ports:
+    - port: 80
+    targetPort: 4000
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: ml
+  namespace: modelforge
+spec:
+  replicas: 2
+  selector:
+    matchLabels: { app: ml }
+  template:
+    metadata:
+      labels: { app: ml }
+    spec:
+      containers:
+        - name: ml
+          image: modelforge/ml:latest
+          ports:
+            - containerPort: 8000
+          envFrom:
+            - configMapRef: { name: modelforge-config }
+            - secretRef: { name: modelforge-secrets }
+          env:
+            - name: STORAGE_ENDPOINT
+              value: "http://minio:9000"
+          readinessProbe:
+            httpGet: { path: /health, port: 8000 }
+            periodSeconds: 10
+          resources:
+            requests: { cpu: 500m, memory: 1Gi }
+            limits: { cpu: "2", memory: 4Gi }
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: ml
+  namespace: modelforge
+spec:
+  selector: { app: ml }
+  ports:
+    - port: 80
+    targetPort: 8000
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: web
+  namespace: modelforge
+spec:
+  replicas: 2
+  selector:
+    matchLabels: { app: web }
+  template:
+    metadata:
+      labels: { app: web }
+    spec:
+      containers:
+        - name: web
+          image: modelforge/web:latest
+          ports:
+            - containerPort: 3000
+          env:
+            - name: NEXT_PUBLIC_API_BASE_URL
+              value: "http://api:4000"
+            - name: API_BASE_URL
+              value: "http://api:4000"
+          readinessProbe:
+            httpGet: { path: /, port: 3000 }
+            periodSeconds: 10
+          resources:
+            requests: { cpu: 100m, memory: 128Mi }
+            limits: { cpu: "1", memory: 512Mi }
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: web
+  namespace: modelforge
+spec:
+  type: LoadBalancer
+  selector: { app: web }
+  ports:
+    - port: 80
+    targetPort: 3000
